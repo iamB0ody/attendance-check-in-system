@@ -1,7 +1,7 @@
-// ==================== DEFAULTS ====================
+// ==================== DEFAULTS (Code-only, not editable by users) ====================
 const DEFAULTS = {
-  COMPANY_LAT: 30.0416855,
-  COMPANY_LNG: 31.4859787,
+  COMPANY_LAT: 30.0885011,
+  COMPANY_LNG: 31.2433238,
   ALLOWED_RADIUS: 200,
 }
 
@@ -14,7 +14,6 @@ const state = {
   samples: [],
   riskScore: null,
   decision: null,
-  simulatedNetwork: "same",
   watchId: null,
   verificationTimeout: null,
   isVerifying: false,
@@ -25,14 +24,7 @@ const STORAGE_KEY = "attendance_checkins"
 
 // ==================== DOM REFERENCES ====================
 const elements = {
-  companyLat: document.getElementById("companyLat"),
-  companyLng: document.getElementById("companyLng"),
-  allowedRadius: document.getElementById("allowedRadius"),
-  simulatedNetwork: document.getElementById("simulatedNetwork"),
-  btnGetLocation: document.getElementById("btnGetLocation"),
-  btnStartVerification: document.getElementById("btnStartVerification"),
   btnCheckIn: document.getElementById("btnCheckIn"),
-  btnReset: document.getElementById("btnReset"),
   btnClearHistory: document.getElementById("btnClearHistory"),
   btnToggleDebug: document.getElementById("btnToggleDebug"),
   currentReading: document.getElementById("currentReading"),
@@ -101,51 +93,8 @@ const geoOptions = {
   maximumAge: 0,
 }
 
-// ==================== SYNC STATE FROM INPUTS ====================
-function syncStateFromInputs() {
-  state.companyLat = parseFloat(elements.companyLat.value) || DEFAULTS.COMPANY_LAT
-  state.companyLng = parseFloat(elements.companyLng.value) || DEFAULTS.COMPANY_LNG
-  state.allowedRadius = parseFloat(elements.allowedRadius.value) || DEFAULTS.ALLOWED_RADIUS
-  state.simulatedNetwork = elements.simulatedNetwork.value
-}
-
-// ==================== GET SINGLE LOCATION ====================
-function getLocation() {
-  if (!navigator.geolocation) {
-    showToast("Geolocation is not supported by this browser", "error")
-    debugLog("ERROR: Geolocation not supported", true)
-    return
-  }
-
-  // Sync state from inputs before getting location
-  syncStateFromInputs()
-
-  debugLog("Requesting single location...")
-  showToast("Getting location...", "warning")
-
-  navigator.geolocation.getCurrentPosition(
-    (position) => {
-      const reading = {
-        lat: position.coords.latitude,
-        lng: position.coords.longitude,
-        accuracy: position.coords.accuracy,
-        timestamp: position.timestamp,
-      }
-
-      state.currentReading = reading
-      updateCurrentReadingDisplay()
-      showToast("Location retrieved successfully", "success")
-      debugLog(`Location: ${reading.lat.toFixed(6)}, ${reading.lng.toFixed(6)} (±${reading.accuracy.toFixed(1)}m)`)
-    },
-    (error) => {
-      handleGeoError(error)
-    },
-    geoOptions
-  )
-}
-
-// ==================== START VERIFICATION ====================
-function startVerification() {
+// ==================== PERFORM CHECK-IN (Main Function) ====================
+function performCheckIn() {
   if (!navigator.geolocation) {
     showToast("Geolocation is not supported by this browser", "error")
     debugLog("ERROR: Geolocation not supported", true)
@@ -157,20 +106,19 @@ function startVerification() {
     return
   }
 
-  // Read current settings
-  syncStateFromInputs()
-
+  // Reset state for new check-in attempt
   state.isVerifying = true
   state.samples = []
   state.riskScore = null
   state.decision = null
+  state.currentReading = null
 
-  elements.btnStartVerification.disabled = true
-  elements.btnStartVerification.textContent = "Collecting samples..."
+  // Update button state
   elements.btnCheckIn.disabled = true
+  elements.btnCheckIn.textContent = "Verifying..."
 
-  debugLog("Starting verification (3 samples / 12 sec)...")
-  showToast("Starting verification...", "warning")
+  debugLog("Starting check-in verification (3 samples)...")
+  showToast("Verifying location...", "warning")
 
   updateSamplesTable()
   updateRiskDisplay()
@@ -237,15 +185,14 @@ function finishVerification(hasError = false) {
   }
 
   state.isVerifying = false
-  elements.btnStartVerification.disabled = false
-  elements.btnStartVerification.textContent = "Start Verification (3 samples / 12 sec)"
 
   if (hasError || state.samples.length === 0) {
     state.riskScore = 100
     state.decision = "blocked"
     updateRiskDisplay()
     updateDecisionDisplay()
-    showToast("Verification failed", "error")
+    resetButton()
+    showToast("Check-in failed", "error")
     return
   }
 
@@ -262,18 +209,25 @@ function finishVerification(hasError = false) {
   updateRiskDisplay()
   updateDecisionDisplay()
 
-  // Enable check-in button only if allowed
-  elements.btnCheckIn.disabled = state.decision !== "allowed"
-
   debugLog(`Verification complete. Risk: ${state.riskScore}, Decision: ${state.decision}`)
 
+  // Auto check-in if allowed
   if (state.decision === "allowed") {
-    showToast("Verification passed! You can check in.", "success")
+    saveCheckIn()
+    showToast("Check-in successful!", "success")
   } else if (state.decision === "extra-proof") {
     showToast("Additional verification required", "warning")
   } else {
-    showToast("Check-in blocked due to high risk", "error")
+    showToast("Check-in blocked - location verification failed", "error")
   }
+
+  resetButton()
+}
+
+// ==================== RESET BUTTON STATE ====================
+function resetButton() {
+  elements.btnCheckIn.disabled = false
+  elements.btnCheckIn.textContent = "Check In"
 }
 
 // ==================== RISK SCORING ====================
@@ -288,7 +242,6 @@ function calculateRiskScore() {
   // Get worst and best accuracy
   const accuracies = state.samples.map((s) => s.accuracy)
   const worstAccuracy = Math.max(...accuracies)
-  const bestAccuracy = Math.min(...accuracies)
 
   // 1. Accuracy penalty (use worst accuracy)
   if (worstAccuracy > 150) {
@@ -344,12 +297,6 @@ function calculateRiskScore() {
       risk += 25
       reasons.push(`Suspiciously stable readings (+25)`)
     }
-  }
-
-  // 5. Network mismatch simulation
-  if (state.simulatedNetwork === "different") {
-    risk += 20
-    reasons.push(`VPN/Different country detected (+20)`)
   }
 
   // Clamp risk to 0-100
@@ -416,8 +363,8 @@ function handleGeoError(error) {
 function updateCurrentReadingDisplay() {
   if (!state.currentReading) {
     elements.currentReading.innerHTML = `
-            <span class="text-gray-500">No location data. Click "Get Location" to start.</span>
-        `
+      <span class="text-gray-500">Press "Check In" to verify your location</span>
+    `
     return
   }
 
@@ -427,44 +374,44 @@ function updateCurrentReadingDisplay() {
   const timestamp = new Date(r.timestamp).toLocaleTimeString()
 
   elements.currentReading.innerHTML = `
-        <div class="grid grid-cols-2 md:grid-cols-3 gap-3">
-            <div>
-                <span class="text-gray-500">Latitude:</span>
-                <span class="font-medium ml-1">${r.lat.toFixed(6)}</span>
-            </div>
-            <div>
-                <span class="text-gray-500">Longitude:</span>
-                <span class="font-medium ml-1">${r.lng.toFixed(6)}</span>
-            </div>
-            <div>
-                <span class="text-gray-500">Accuracy:</span>
-                <span class="font-medium ml-1">${r.accuracy.toFixed(1)} m</span>
-            </div>
-            <div>
-                <span class="text-gray-500">Time:</span>
-                <span class="font-medium ml-1">${timestamp}</span>
-            </div>
-            <div>
-                <span class="text-gray-500">Distance:</span>
-                <span class="font-medium ml-1">${distance.toFixed(1)} m</span>
-            </div>
-            <div>
-                <span class="text-gray-500">Status:</span>
-                <span class="font-medium ml-1 ${isInside ? "text-green-600" : "text-red-600"}">
-                    ${isInside ? "Inside" : "Outside"}
-                </span>
-            </div>
-        </div>
-    `
+    <div class="grid grid-cols-2 md:grid-cols-3 gap-3">
+      <div>
+        <span class="text-gray-500">Latitude:</span>
+        <span class="font-medium ml-1">${r.lat.toFixed(6)}</span>
+      </div>
+      <div>
+        <span class="text-gray-500">Longitude:</span>
+        <span class="font-medium ml-1">${r.lng.toFixed(6)}</span>
+      </div>
+      <div>
+        <span class="text-gray-500">Accuracy:</span>
+        <span class="font-medium ml-1">${r.accuracy.toFixed(1)} m</span>
+      </div>
+      <div>
+        <span class="text-gray-500">Time:</span>
+        <span class="font-medium ml-1">${timestamp}</span>
+      </div>
+      <div>
+        <span class="text-gray-500">Distance:</span>
+        <span class="font-medium ml-1">${distance.toFixed(1)} m</span>
+      </div>
+      <div>
+        <span class="text-gray-500">Status:</span>
+        <span class="font-medium ml-1 ${isInside ? "text-green-600" : "text-red-600"}">
+          ${isInside ? "Inside" : "Outside"}
+        </span>
+      </div>
+    </div>
+  `
 }
 
 function updateSamplesTable() {
   if (state.samples.length === 0) {
     elements.samplesTableBody.innerHTML = `
-            <tr class="text-gray-400">
-                <td colspan="6" class="py-4 text-center">No samples collected yet</td>
-            </tr>
-        `
+      <tr class="text-gray-400">
+        <td colspan="6" class="py-4 text-center">No samples collected yet</td>
+      </tr>
+    `
     return
   }
 
@@ -472,15 +419,15 @@ function updateSamplesTable() {
     .map((s, i) => {
       const timestamp = new Date(s.timestamp).toLocaleTimeString()
       return `
-            <tr class="border-b border-gray-200">
-                <td class="py-2 px-2 font-medium">${i + 1}</td>
-                <td class="py-2 px-2">${s.lat.toFixed(6)}</td>
-                <td class="py-2 px-2">${s.lng.toFixed(6)}</td>
-                <td class="py-2 px-2">${s.accuracy.toFixed(1)}</td>
-                <td class="py-2 px-2">${timestamp}</td>
-                <td class="py-2 px-2">${s.distance.toFixed(1)}</td>
-            </tr>
-        `
+        <tr class="border-b border-gray-200">
+          <td class="py-2 px-2 font-medium">${i + 1}</td>
+          <td class="py-2 px-2">${s.lat.toFixed(6)}</td>
+          <td class="py-2 px-2">${s.lng.toFixed(6)}</td>
+          <td class="py-2 px-2">${s.accuracy.toFixed(1)}</td>
+          <td class="py-2 px-2">${timestamp}</td>
+          <td class="py-2 px-2">${s.distance.toFixed(1)}</td>
+        </tr>
+      `
     })
     .join("")
 }
@@ -520,8 +467,8 @@ function updateRiskDisplay() {
 function updateDecisionDisplay() {
   if (!state.decision) {
     elements.decisionContent.innerHTML = `
-            <span class="text-gray-500">Complete verification to see decision</span>
-        `
+      <span class="text-gray-500">Awaiting check-in attempt</span>
+    `
     elements.decisionBanner.className = "border rounded-lg p-4 bg-gray-50"
     return
   }
@@ -531,32 +478,32 @@ function updateDecisionDisplay() {
   switch (state.decision) {
     case "allowed":
       content = `
-                <div class="flex items-center gap-2">
-                    <span class="text-2xl">✓</span>
-                    <span class="font-semibold text-green-800">Check-in Allowed</span>
-                </div>
-            `
+        <div class="flex items-center gap-2">
+          <span class="text-2xl">✓</span>
+          <span class="font-semibold text-green-800">Check-in Successful</span>
+        </div>
+      `
       bannerClass = "border rounded-lg p-4 bg-green-50 border-green-200"
       break
     case "extra-proof":
       content = `
-                <div>
-                    <div class="flex items-center gap-2 mb-1">
-                        <span class="text-2xl">⚠</span>
-                        <span class="font-semibold text-yellow-800">Require Extra Proof</span>
-                    </div>
-                    <p class="text-yellow-700 text-sm">Show office QR / supervisor approval</p>
-                </div>
-            `
+        <div>
+          <div class="flex items-center gap-2 mb-1">
+            <span class="text-2xl">⚠</span>
+            <span class="font-semibold text-yellow-800">Require Extra Proof</span>
+          </div>
+          <p class="text-yellow-700 text-sm">Show office QR / supervisor approval</p>
+        </div>
+      `
       bannerClass = "border rounded-lg p-4 bg-yellow-50 border-yellow-200"
       break
     case "blocked":
       content = `
-                <div class="flex items-center gap-2">
-                    <span class="text-2xl">✕</span>
-                    <span class="font-semibold text-red-800">Check-in Blocked</span>
-                </div>
-            `
+        <div class="flex items-center gap-2">
+          <span class="text-2xl">✕</span>
+          <span class="font-semibold text-red-800">Check-in Blocked</span>
+        </div>
+      `
       bannerClass = "border rounded-lg p-4 bg-red-50 border-red-200"
       break
   }
@@ -565,18 +512,10 @@ function updateDecisionDisplay() {
   elements.decisionBanner.className = bannerClass
 }
 
-// ==================== CHECK-IN ====================
-function checkIn() {
-  if (state.decision !== "allowed") {
-    showToast("Check-in not allowed", "error")
-    return
-  }
-
+// ==================== SAVE CHECK-IN ====================
+function saveCheckIn() {
   const bestSample = getBestSample()
-  if (!bestSample) {
-    showToast("No valid sample available", "error")
-    return
-  }
+  if (!bestSample) return
 
   const record = {
     datetime: new Date().toISOString(),
@@ -586,7 +525,6 @@ function checkIn() {
     distance: bestSample.distance,
     risk: state.riskScore,
     decision: state.decision,
-    simulatedNetwork: state.simulatedNetwork,
   }
 
   // Load existing check-ins
@@ -594,11 +532,7 @@ function checkIn() {
   checkIns.push(record)
   localStorage.setItem(STORAGE_KEY, JSON.stringify(checkIns))
 
-  showToast("Check-in successful!", "success")
   debugLog(`Check-in recorded at ${record.datetime}`)
-
-  // Disable check-in button after successful check-in
-  elements.btnCheckIn.disabled = true
 
   // Refresh check-ins list
   loadCheckIns()
@@ -614,29 +548,27 @@ function loadCheckIns() {
 
   if (todayCheckIns.length === 0) {
     elements.checkInsList.innerHTML = `
-            <div class="text-gray-400">No check-ins today</div>
-        `
+      <div class="text-gray-400">No check-ins today</div>
+    `
     return
   }
 
   elements.checkInsList.innerHTML = todayCheckIns
     .map((c) => {
       const time = new Date(c.datetime).toLocaleTimeString()
-      const networkLabel = c.simulatedNetwork === "different" ? "🌐 VPN" : "🏠 Local"
 
       return `
-            <div class="flex justify-between items-center p-2 bg-white rounded border">
-                <div>
-                    <span class="font-medium">${time}</span>
-                    <span class="text-gray-500 ml-2">${c.lat.toFixed(4)}, ${c.lng.toFixed(4)}</span>
-                </div>
-                <div class="flex items-center gap-2 text-xs">
-                    <span class="px-2 py-0.5 bg-gray-100 rounded">${c.distance.toFixed(0)}m</span>
-                    <span class="px-2 py-0.5 bg-green-100 text-green-800 rounded">Risk: ${c.risk}</span>
-                    <span class="px-2 py-0.5 bg-blue-100 text-blue-800 rounded">${networkLabel}</span>
-                </div>
-            </div>
-        `
+        <div class="flex justify-between items-center p-2 bg-white rounded border">
+          <div>
+            <span class="font-medium">${time}</span>
+            <span class="text-gray-500 ml-2">${c.lat.toFixed(4)}, ${c.lng.toFixed(4)}</span>
+          </div>
+          <div class="flex items-center gap-2 text-xs">
+            <span class="px-2 py-0.5 bg-gray-100 rounded">${c.distance.toFixed(0)}m</span>
+            <span class="px-2 py-0.5 bg-green-100 text-green-800 rounded">Risk: ${c.risk}</span>
+          </div>
+        </div>
+      `
     })
     .join("")
 }
@@ -649,38 +581,6 @@ function clearHistory() {
   debugLog("Check-in history cleared")
 }
 
-// ==================== RESET ====================
-function resetState() {
-  // Stop any ongoing verification
-  if (state.watchId !== null) {
-    navigator.geolocation.clearWatch(state.watchId)
-    state.watchId = null
-  }
-  if (state.verificationTimeout) {
-    clearTimeout(state.verificationTimeout)
-    state.verificationTimeout = null
-  }
-
-  state.currentReading = null
-  state.samples = []
-  state.riskScore = null
-  state.decision = null
-  state.isVerifying = false
-
-  // Reset UI
-  elements.btnStartVerification.disabled = false
-  elements.btnStartVerification.textContent = "Start Verification (3 samples / 12 sec)"
-  elements.btnCheckIn.disabled = true
-
-  updateCurrentReadingDisplay()
-  updateSamplesTable()
-  updateRiskDisplay()
-  updateDecisionDisplay()
-
-  showToast("Reset complete", "success")
-  debugLog("State reset")
-}
-
 // ==================== DEBUG PANEL TOGGLE ====================
 function toggleDebugPanel() {
   const isHidden = elements.debugContent.classList.contains("hidden")
@@ -689,39 +589,16 @@ function toggleDebugPanel() {
 }
 
 // ==================== EVENT LISTENERS ====================
-elements.btnGetLocation.addEventListener("click", getLocation)
-elements.btnStartVerification.addEventListener("click", startVerification)
-elements.btnCheckIn.addEventListener("click", checkIn)
-elements.btnReset.addEventListener("click", resetState)
+elements.btnCheckIn.addEventListener("click", performCheckIn)
 elements.btnClearHistory.addEventListener("click", clearHistory)
 elements.btnToggleDebug.addEventListener("click", toggleDebugPanel)
 
-// Update state from inputs (using input event for immediate sync)
-elements.companyLat.addEventListener("input", (e) => {
-  state.companyLat = parseFloat(e.target.value) || DEFAULTS.COMPANY_LAT
-})
-elements.companyLng.addEventListener("input", (e) => {
-  state.companyLng = parseFloat(e.target.value) || DEFAULTS.COMPANY_LNG
-})
-elements.allowedRadius.addEventListener("input", (e) => {
-  state.allowedRadius = parseFloat(e.target.value) || DEFAULTS.ALLOWED_RADIUS
-})
-elements.simulatedNetwork.addEventListener("change", (e) => {
-  state.simulatedNetwork = e.target.value
-})
-
 // ==================== INITIALIZE ====================
 function init() {
-  // Set input values from defaults
-  elements.companyLat.value = DEFAULTS.COMPANY_LAT
-  elements.companyLng.value = DEFAULTS.COMPANY_LNG
-  elements.allowedRadius.value = DEFAULTS.ALLOWED_RADIUS
-
-  // Sync state from inputs
-  syncStateFromInputs()
-
   loadCheckIns()
   debugLog("Application initialized")
+  debugLog(`Company location: ${DEFAULTS.COMPANY_LAT}, ${DEFAULTS.COMPANY_LNG}`)
+  debugLog(`Allowed radius: ${DEFAULTS.ALLOWED_RADIUS}m`)
 }
 
 init()
