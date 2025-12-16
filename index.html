@@ -1,0 +1,194 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Attendance Check-in System</title>
+    <script src="https://cdn.tailwindcss.com"></script>
+    <style>
+        .toast-container {
+            position: fixed;
+            top: 1rem;
+            right: 1rem;
+            z-index: 1000;
+            display: flex;
+            flex-direction: column;
+            gap: 0.5rem;
+        }
+        .toast {
+            padding: 0.75rem 1rem;
+            border-radius: 0.5rem;
+            box-shadow: 0 4px 6px -1px rgb(0 0 0 / 0.1);
+            animation: slideIn 0.3s ease-out;
+            max-width: 320px;
+        }
+        .toast-success { background: #10b981; color: white; }
+        .toast-error { background: #ef4444; color: white; }
+        .toast-warning { background: #f59e0b; color: white; }
+        @keyframes slideIn {
+            from { transform: translateX(100%); opacity: 0; }
+            to { transform: translateX(0); opacity: 1; }
+        }
+        @keyframes slideOut {
+            from { transform: translateX(0); opacity: 1; }
+            to { transform: translateX(100%); opacity: 0; }
+        }
+        .toast.removing {
+            animation: slideOut 0.3s ease-in forwards;
+        }
+    </style>
+</head>
+<body class="bg-gray-100 min-h-screen py-8">
+    <!-- Toast Container -->
+    <div id="toastContainer" class="toast-container"></div>
+
+    <div class="max-w-2xl mx-auto px-4">
+        <!-- Header -->
+        <div class="text-center mb-8">
+            <h1 class="text-3xl font-bold text-gray-800">Attendance Check-in System</h1>
+            <p class="text-gray-600 mt-2">Geolocation verification with anti-tamper detection</p>
+        </div>
+
+        <!-- Main Card -->
+        <div class="bg-white rounded-xl shadow-lg p-6 space-y-6">
+            <!-- Company Location Settings -->
+            <div class="border-b pb-6">
+                <h2 class="text-lg font-semibold text-gray-700 mb-4">Company Location Settings</h2>
+                <div class="grid grid-cols-2 md:grid-cols-4 gap-4">
+                    <div>
+                        <label class="block text-sm font-medium text-gray-600 mb-1">Company Lat</label>
+                        <input type="number" id="companyLat" step="any"
+                            class="w-full px-3 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-blue-500 focus:border-blue-500">
+                    </div>
+                    <div>
+                        <label class="block text-sm font-medium text-gray-600 mb-1">Company Lng</label>
+                        <input type="number" id="companyLng" step="any"
+                            class="w-full px-3 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-blue-500 focus:border-blue-500">
+                    </div>
+                    <div>
+                        <label class="block text-sm font-medium text-gray-600 mb-1">Radius (m)</label>
+                        <input type="number" id="allowedRadius"
+                            class="w-full px-3 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-blue-500 focus:border-blue-500">
+                    </div>
+                    <div>
+                        <label class="block text-sm font-medium text-gray-600 mb-1">Simulated Network</label>
+                        <select id="simulatedNetwork"
+                            class="w-full px-3 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-blue-500 focus:border-blue-500">
+                            <option value="same">Same country</option>
+                            <option value="different">Different country (VPN-like)</option>
+                        </select>
+                    </div>
+                </div>
+            </div>
+
+            <!-- Action Buttons -->
+            <div class="flex flex-wrap gap-3">
+                <button id="btnGetLocation"
+                    class="px-4 py-2 bg-blue-600 text-white rounded-lg hover:bg-blue-700 transition font-medium">
+                    Get Location
+                </button>
+                <button id="btnStartVerification"
+                    class="px-4 py-2 bg-indigo-600 text-white rounded-lg hover:bg-indigo-700 transition font-medium">
+                    Start Verification (3 samples / 12 sec)
+                </button>
+                <button id="btnCheckIn"
+                    class="px-4 py-2 bg-green-600 text-white rounded-lg hover:bg-green-700 transition font-medium disabled:opacity-50 disabled:cursor-not-allowed"
+                    disabled>
+                    Check-in
+                </button>
+                <button id="btnReset"
+                    class="px-4 py-2 bg-gray-600 text-white rounded-lg hover:bg-gray-700 transition font-medium">
+                    Reset
+                </button>
+            </div>
+
+            <!-- Current Reading -->
+            <div class="border rounded-lg p-4 bg-gray-50">
+                <h3 class="text-md font-semibold text-gray-700 mb-3">Current Reading</h3>
+                <div id="currentReading" class="text-gray-500 text-sm">
+                    No location data. Click "Get Location" to start.
+                </div>
+            </div>
+
+            <!-- Verification Samples Table -->
+            <div class="border rounded-lg p-4 bg-gray-50">
+                <h3 class="text-md font-semibold text-gray-700 mb-3">Verification Samples</h3>
+                <div class="overflow-x-auto">
+                    <table class="w-full text-sm">
+                        <thead>
+                            <tr class="text-left text-gray-600 border-b">
+                                <th class="py-2 px-2">#</th>
+                                <th class="py-2 px-2">Latitude</th>
+                                <th class="py-2 px-2">Longitude</th>
+                                <th class="py-2 px-2">Accuracy (m)</th>
+                                <th class="py-2 px-2">Timestamp</th>
+                                <th class="py-2 px-2">Distance (m)</th>
+                            </tr>
+                        </thead>
+                        <tbody id="samplesTableBody">
+                            <tr class="text-gray-400"><td colspan="6" class="py-4 text-center">No samples collected yet</td></tr>
+                        </tbody>
+                    </table>
+                </div>
+            </div>
+
+            <!-- Risk Score & Decision -->
+            <div class="grid md:grid-cols-2 gap-4">
+                <!-- Risk Score Box -->
+                <div id="riskScoreBox" class="border rounded-lg p-4 bg-gray-50">
+                    <h3 class="text-md font-semibold text-gray-700 mb-3">Risk Score</h3>
+                    <div class="flex items-center gap-4">
+                        <span id="riskScoreValue" class="text-4xl font-bold text-gray-400">--</span>
+                        <span id="riskBadge" class="px-3 py-1 rounded-full text-sm font-medium bg-gray-200 text-gray-600">
+                            N/A
+                        </span>
+                    </div>
+                </div>
+
+                <!-- Decision Banner -->
+                <div id="decisionBanner" class="border rounded-lg p-4 bg-gray-50">
+                    <h3 class="text-md font-semibold text-gray-700 mb-3">Decision</h3>
+                    <div id="decisionContent" class="text-gray-500">
+                        Complete verification to see decision
+                    </div>
+                </div>
+            </div>
+
+            <!-- Today's Check-ins -->
+            <div class="border rounded-lg p-4 bg-gray-50">
+                <div class="flex justify-between items-center mb-3">
+                    <h3 class="text-md font-semibold text-gray-700">Today's Check-ins</h3>
+                    <button id="btnClearHistory"
+                        class="text-sm text-red-600 hover:text-red-700 font-medium">
+                        Clear History
+                    </button>
+                </div>
+                <div id="checkInsList" class="space-y-2 text-sm">
+                    <div class="text-gray-400">No check-ins today</div>
+                </div>
+            </div>
+
+            <!-- Debug Panel -->
+            <div class="border rounded-lg bg-gray-800 text-gray-200">
+                <button id="btnToggleDebug"
+                    class="w-full px-4 py-2 text-left text-sm font-medium flex justify-between items-center hover:bg-gray-700 rounded-t-lg">
+                    <span>Debug Panel</span>
+                    <span id="debugToggleIcon">▼</span>
+                </button>
+                <div id="debugContent" class="hidden px-4 py-3 text-xs font-mono border-t border-gray-700 max-h-40 overflow-y-auto">
+                    <div id="debugLog" class="space-y-1">
+                        <div class="text-gray-500">Debug output will appear here...</div>
+                    </div>
+                </div>
+            </div>
+        </div>
+
+        <!-- Footer -->
+        <div class="text-center mt-6 text-sm text-gray-500">
+            Demo app for attendance verification with anti-tamper detection
+        </div>
+    </div>
+
+    <script src="app.js"></script>
+</body>
+</html>
